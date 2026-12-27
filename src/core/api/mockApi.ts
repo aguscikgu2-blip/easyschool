@@ -1,4 +1,4 @@
-import type { ApiClient, ApiResponse, BootstrapData, LoginInput, OutboxItem, Session, SyncAcknowledgement, SyncResult, Teacher, User } from '../../types/domain'
+import type { ApiClient, ApiResponse, BootstrapData, HealthStatus, LoginInput, OutboxItem, Session, SyncAcknowledgement, SyncResult, Teacher, User } from '../../types/domain'
 import { demoSchools, demoTeachers, demoUsers, schoolFor, summaryFor } from '../../fixtures/demoData'
 import { createSecureId } from '../security/crypto'
 
@@ -30,6 +30,10 @@ function requireSession(session: Session): User | null {
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 export const mockApi: ApiClient = {
+  async health() {
+    return ok<HealthStatus>({ status: 'ok', service: 'EasySchool mock API', serverTime: new Date().toISOString() })
+  },
+
   async login(input: LoginInput) {
     await wait(120)
     const user = demoUsers.find((candidate) => candidate.schoolId === input.schoolId && candidate.email.toLowerCase() === input.email.toLowerCase() && candidate.password === input.password)

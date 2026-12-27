@@ -1,8 +1,11 @@
+const configuredMode = import.meta.env.VITE_API_MODE
+const apiMode: 'mock' | 'apps-script' = configuredMode === 'mock' || (!configuredMode && import.meta.env.DEV) ? 'mock' : 'apps-script'
+
 export const appConfig = {
-  apiMode: (import.meta.env.VITE_API_MODE ?? (import.meta.env.DEV ? 'mock' : 'apps-script')) as 'mock' | 'apps-script',
+  apiMode,
   appsScriptUrl: (import.meta.env.VITE_APPS_SCRIPT_URL ?? '').trim(),
   basePath: import.meta.env.BASE_URL,
-  version: '0.1.0-dev',
+  version: '0.1.2-dev',
   schemaVersion: 1,
 }
 

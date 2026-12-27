@@ -1,29 +1,50 @@
-import type { ApiClient, ApiResponse, BootstrapData, LoginInput, OutboxItem, Session, SyncResult, Teacher, User } from '../../types/domain'
+import type { ApiClient, ApiResponse, BootstrapData, HealthStatus, LoginInput, OutboxItem, Session, SyncResult, Teacher, User } from '../../types/domain'
+
+const API_TIMEOUT_MS = 15_000
+
+function failure<T>(code: string, message: string, retryable = false): ApiResponse<T> {
+  return { ok: false, apiVersion: 2, error: { code, message, retryable } }
+}
 
 export function createAppsScriptApi(endpoint: string): ApiClient {
-  async function post<T>(action: string, body: Record<string, unknown> = {}): Promise<ApiResponse<T>> {
-    if (!endpoint) return { ok: false, apiVersion: 1, error: { code: 'CONFIG_MISSING', message: 'API sekolah belum dikonfigurasi untuk build ini.' } }
+  async function request<T>(method: 'GET' | 'POST', action: string, body: Record<string, unknown> = {}): Promise<ApiResponse<T>> {
+    if (!endpoint) return failure('CONFIG_MISSING', 'URL Apps Script belum dikonfigurasi untuk Real API Mode.')
     const controller = new AbortController()
-    const timeout = window.setTimeout(() => controller.abort(), 15000)
+    const timeout = globalThis.setTimeout(() => controller.abort(), API_TIMEOUT_MS)
     try {
-      const response = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, ...body }), signal: controller.signal })
-      const json = (await response.json()) as ApiResponse<T>
-      if (!response.ok && json.ok) return { ok: false, apiVersion: json.apiVersion ?? 1, error: { code: `HTTP_${response.status}`, message: 'Server tidak menerima permintaan.' } }
+      const response = await fetch(endpoint, {
+        method,
+        headers: method === 'POST' ? { 'Content-Type': 'text/plain;charset=utf-8' } : undefined,
+        body: method === 'POST' ? JSON.stringify({ action, ...body }) : undefined,
+        credentials: 'omit',
+        redirect: 'follow',
+        signal: controller.signal,
+      })
+      if (response.type === 'opaque') return failure('OPAQUE_RESPONSE', 'Respons API opaque dan tidak dapat dianggap sebagai konfirmasi transaksi.')
+      let json: ApiResponse<T>
+      try {
+        json = (await response.json()) as ApiResponse<T>
+      } catch {
+        return failure('INVALID_RESPONSE', `Respons Apps Script bukan JSON yang valid (HTTP ${response.status}).`)
+      }
+      if (typeof json.ok !== 'boolean') return failure('INVALID_RESPONSE', 'Kontrak respons Apps Script tidak sesuai.')
+      if (!response.ok) return { ok: false, apiVersion: json.apiVersion ?? 2, error: json.error ?? { code: `HTTP_${response.status}`, message: 'Apps Script menolak permintaan.', retryable: response.status >= 500 } }
       return json
     } catch (error) {
-      const message = error instanceof DOMException && error.name === 'AbortError' ? 'Permintaan API melewati batas waktu.' : 'Server tidak dapat dihubungi.'
-      return { ok: false, apiVersion: 1, error: { code: 'NETWORK', message, retryable: true } }
+      const timedOut = error instanceof DOMException && error.name === 'AbortError'
+      return failure(timedOut ? 'TIMEOUT' : 'NETWORK', timedOut ? 'Permintaan Apps Script melewati batas waktu.' : 'Apps Script tidak dapat dihubungi.', true)
     } finally {
-      window.clearTimeout(timeout)
+      globalThis.clearTimeout(timeout)
     }
   }
 
   return {
-    login: (input: LoginInput) => post<Session>('login', { ...input }),
-    validateSession: (session: Session) => post<User>('validateSession', { sessionToken: session.token, sessionId: session.sessionId, schoolId: session.schoolId }),
-    bootstrap: (session: Session) => post<BootstrapData>('bootstrap', { sessionToken: session.token, sessionId: session.sessionId, schoolId: session.schoolId }),
-    getTeachers: (session: Session) => post<{ teachers: Teacher[]; revision: number }>('getTeachers', { sessionToken: session.token, sessionId: session.sessionId, schoolId: session.schoolId }),
-    submitOutbox: (session: Session, items: OutboxItem[]) => post<SyncResult>('submitOutbox', { sessionToken: session.token, sessionId: session.sessionId, schoolId: session.schoolId, items }),
-    logout: (session: Session) => post<null>('logout', { sessionToken: session.token, sessionId: session.sessionId, schoolId: session.schoolId }),
+    health: () => request<HealthStatus>('GET', 'health'),
+    login: (input: LoginInput) => request<Session>('POST', 'login', { ...input }),
+    validateSession: (session: Session) => request<User>('POST', 'validateSession', { sessionToken: session.token, sessionId: session.sessionId, schoolId: session.schoolId }),
+    bootstrap: (session: Session) => request<BootstrapData>('POST', 'bootstrap', { sessionToken: session.token, sessionId: session.sessionId, schoolId: session.schoolId }),
+    getTeachers: (session: Session) => request<{ teachers: Teacher[]; revision: number }>('POST', 'getTeachers', { sessionToken: session.token, sessionId: session.sessionId, schoolId: session.schoolId }),
+    submitOutbox: (session: Session, items: OutboxItem[]) => request<SyncResult>('POST', 'submitOutbox', { sessionToken: session.token, sessionId: session.sessionId, schoolId: session.schoolId, items }),
+    logout: (session: Session) => request<null>('POST', 'logout', { sessionToken: session.token, sessionId: session.sessionId, schoolId: session.schoolId }),
   }
 }

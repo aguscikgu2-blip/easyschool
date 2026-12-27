@@ -87,6 +87,12 @@ export interface ApiError {
   retryable?: boolean
 }
 
+export interface HealthStatus {
+  status: 'ok'
+  service: string
+  serverTime: string
+}
+
 export interface ApiResponse<T> {
   ok: boolean
   apiVersion: number
@@ -121,6 +127,7 @@ export interface LoginInput {
 }
 
 export interface ApiClient {
+  health(): Promise<ApiResponse<HealthStatus>>
   login(input: LoginInput): Promise<ApiResponse<Session>>
   validateSession(session: Session): Promise<ApiResponse<User>>
   bootstrap(session: Session): Promise<ApiResponse<BootstrapData>>

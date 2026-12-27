@@ -1,6 +1,6 @@
-# EasySchool 0.1.0-dev
+# EasySchool 0.1.2-dev
 
-EasySchool adalah rebuild PWA administrasi sekolah dengan React, TypeScript, Vite, IndexedDB/Dexie, Google Apps Script dan Google Spreadsheet. Tahap ini berfokus pada core system dan vertical slice Master Guru.
+EasySchool adalah rebuild PWA administrasi sekolah dengan React, TypeScript, Vite, IndexedDB/Dexie, Google Apps Script dan Google Spreadsheet. Phase 1B berfokus pada kontrak real backend staging dan vertical slice Master Guru.
 
 ## Menjalankan
 
@@ -11,7 +11,7 @@ npm run dev
 
 Buka `http://localhost:5173/easyschool/`. Di Windows, gunakan `JALANKAN_EASYSCHOOL.bat`.
 
-Saat `npm run dev`, mode default adalah `mock` dan seluruh data fixture bersifat sintetis. Build produksi default menunggu `VITE_API_MODE=apps-script` dan `VITE_APPS_SCRIPT_URL`; build produksi tidak mengaktifkan mock authentication secara diam-diam. Login demo development:
+Saat `npm run dev`, mode default adalah `mock` dan seluruh data fixture bersifat sintetis. Build produksi default menunggu `VITE_API_MODE=apps-script` dan `VITE_APPS_SCRIPT_URL`; real API mode tidak beralih ke mock ketika server gagal. Login demo development:
 
 - Administrator: `admin@demo.local` / `admin123`
 - Guru Piket: `piket@demo.local` / `piket123`
@@ -29,8 +29,9 @@ npm test
 
 ## Cakupan tahap ini
 
-Selesai: login development terisolasi, protected routes, RBAC, shell responsif, dashboard berbasis fixture/API, Master Guru CRUD local-first, IndexedDB versioning, persistent outbox, reconnect/retry/idempotency mock, revision metadata, PWA shell, Apps Script backend modular, GitHub Pages workflow dan test terfokus.
+Selesai: dua mode API eksplisit, Apps Script health/auth/session foundation, provisioning staging non-destruktif, school mapping server-side, durable session/revocation, rate limit login, revision metadata, recovery intent/idempotency backend, dan kontrak real API.
 
-Belum selesai: autentikasi produksi dengan identitas sekolah nyata, integrasi Apps Script nyata, seluruh fitur Piket/Jurnal, impor/migrasi data SAS, laporan dan deployment publik.
+Belum selesai: deployment/credential Apps Script staging nyata, autentikasi production, seluruh fitur Piket/Jurnal, impor/migrasi data SAS, laporan dan deployment publik.
 
 Referensi database utama: `docs/DATA_SCHEMA.md`. Kontrak sync: `docs/SYNC_CONTRACT.md`.
+Panduan provisioning dan deploy Apps Script: `backend/apps-script/README.md`.

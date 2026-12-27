@@ -9,10 +9,17 @@
  * Semua operasi selain health memakai POST body. Web App Apps Script tidak perlu
  * menerima Spreadsheet ID dari client dan token tidak pernah diletakkan di URL.
  */
-var API_VERSION = 1;
+var API_VERSION = 2;
 var TEACHER_HEADER = ['GURU_ID', 'NAMA', 'NIP_NIK', 'MAPEL', 'STATUS', 'REV', 'UPDATED_AT', 'UPDATED_BY'];
+var STUDENT_HEADER = ['SISWA_ID', 'NAMA', 'NISN', 'KELAS_ID', 'STATUS'];
+var CLASS_HEADER = ['KELAS_ID', 'NAMA', 'TINGKAT', 'STATUS'];
+var SUBJECT_HEADER = ['MAPEL_ID', 'NAMA', 'STATUS'];
+var PERIOD_HEADER = ['PERIODE_ID', 'TAHUN', 'SEMESTER', 'STATUS', 'VALID_FROM', 'VALID_UNTIL'];
+var SCHOOL_CONFIG_HEADER = ['SCHOOL_ID', 'NAMA', 'KODE', 'KOTA', 'ACTIVE_PERIOD', 'SCHEMA_VERSION'];
 var META_HEADER = ['KEY', 'VALUE'];
 var IDEMPOTENCY_HEADER = ['TRANSACTION_ID', 'FINGERPRINT', 'RESPONSE_JSON', 'CREATED_AT'];
+var SESSION_HEADER = ['TOKEN_HASH', 'SESSION_ID', 'USER_ID', 'SCHOOL_ID', 'EXPIRES_AT', 'REVOKED_AT', 'CREATED_AT'];
+var INTENT_HEADER = ['TRANSACTION_ID', 'FINGERPRINT', 'REQUEST_JSON', 'BASE_REVISION', 'STATUS', 'TARGET_JSON', 'SERVER_REVISION', 'CREATED_AT'];
 
 function json_(value) {
   return ContentService.createTextOutput(JSON.stringify(value)).setMimeType(ContentService.MimeType.JSON);
@@ -45,6 +52,18 @@ function sheet_(spreadsheet, name, header) {
   var current = sheet.getRange(1, 1, 1, header.length).getDisplayValues()[0];
   if (JSON.stringify(current) !== JSON.stringify(header)) throw new Error('Header sheet ' + name + ' tidak sesuai schema.');
   return sheet;
+}
+
+function digestHex_(value) {
+  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(value), Utilities.Charset.UTF_8);
+  return bytes.map(function(byte) { var value = byte < 0 ? byte + 256 : byte; return ('0' + value.toString(16)).slice(-2); }).join('');
+}
+
+function safeEqual_(left, right) {
+  left = String(left || ''); right = String(right || '');
+  var length = Math.max(left.length, right.length); var difference = left.length ^ right.length;
+  for (var i = 0; i < length; i++) difference |= (left.charCodeAt(i) || 0) ^ (right.charCodeAt(i) || 0);
+  return difference === 0;
 }
 
 function meta_(spreadsheet, key, fallback) {
@@ -89,6 +108,21 @@ function readTeachers_(spreadsheet, schoolId) {
   });
 }
 
+function countDataRows_(spreadsheet, name, header) {
+  var sheet = sheet_(spreadsheet, name, header);
+  if (sheet.getLastRow() <= 1) return 0;
+  return sheet.getRange(2, 1, sheet.getLastRow() - 1, 1).getDisplayValues().filter(function(row) { return String(row[0]).trim(); }).length;
+}
+
+function schoolProfile_(spreadsheet, schoolId) {
+  var sheet = sheet_(spreadsheet, 'SCHOOL_CONFIG', SCHOOL_CONFIG_HEADER);
+  if (sheet.getLastRow() > 1) {
+    var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, SCHOOL_CONFIG_HEADER.length).getDisplayValues();
+    for (var i = 0; i < values.length; i++) if (values[i][0] === schoolId) return {id: schoolId, name: values[i][1], code: values[i][2], city: values[i][3], activePeriod: values[i][4]};
+  }
+  return {id: schoolId, name: property_('SCHOOL_NAME_' + schoolId, schoolId), code: property_('SCHOOL_CODE_' + schoolId, schoolId.toUpperCase()), city: property_('SCHOOL_CITY_' + schoolId, ''), activePeriod: property_('ACTIVE_PERIOD_' + schoolId, '2026/2027 · Ganjil')};
+}
+
 function writeTeachers_(spreadsheet, teachers) {
   var sheet = sheet_(spreadsheet, 'MASTER_GURU', TEACHER_HEADER);
   var oldRows = Math.max(sheet.getLastRow() - 1, 0);
@@ -100,9 +134,22 @@ function writeTeachers_(spreadsheet, teachers) {
   }
 }
 
+function passwordHash_(salt, password, iterations) {
+  // PBKDF2-like HMAC derivation available in Apps Script. Passwords are never stored plaintext.
+  var rounds = Math.max(10000, Math.min(Number(iterations || 12000), 50000));
+  var saltBytes = Utilities.newBlob(String(salt)).getBytes();
+  saltBytes.push(0, 0, 0, 1);
+  var u = Utilities.computeHmacSha256Signature(saltBytes, String(password));
+  var result = u.slice();
+  for (var i = 1; i < rounds; i++) {
+    u = Utilities.computeHmacSha256Signature(u, String(password));
+    for (var j = 0; j < result.length; j++) result[j] = result[j] ^ u[j];
+  }
+  return result.map(function(byte) { var value = byte < 0 ? byte + 256 : byte; return ('0' + value.toString(16)).slice(-2); }).join('');
+}
+
 function hash_(salt, password) {
-  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, salt + password, Utilities.Charset.UTF_8);
-  return bytes.map(function(byte) { var value = byte < 0 ? byte + 256 : byte; return ('0' + value.toString(16)).slice(-2); }).join('');
+  return passwordHash_(salt, password, property_('PASSWORD_ITERATIONS', '12000'));
 }
 
 function authUsers_() {
@@ -111,36 +158,96 @@ function authUsers_() {
   return users;
 }
 
-function sessionKey_(token) { return 'easyschool:session:' + token; }
-
 function createSession_(user) {
   var token = Utilities.getUuid() + Utilities.getUuid().replace(/-/g, '');
   var ttl = Number(property_('SESSION_TTL_SECONDS', '28800'));
   var safeUser = {id: user.id, schoolId: user.schoolId, email: user.email, name: user.name, roles: user.roles};
-  CacheService.getScriptCache().put(sessionKey_(token), JSON.stringify(safeUser), Math.min(ttl, 21600));
-  return {sessionId: Utilities.getUuid(), token: token, schoolId: user.schoolId, user: safeUser, expiresAt: Date.now() + ttl * 1000, authMode: 'apps-script'};
+  var spreadsheet = database_(user.schoolId);
+  var sessionId = Utilities.getUuid();
+  sheet_(spreadsheet, 'SESSION_STORE', SESSION_HEADER).appendRow([digestHex_(token), sessionId, user.id, user.schoolId, new Date(Date.now() + ttl * 1000).toISOString(), '', new Date().toISOString()]);
+  return {sessionId: sessionId, token: token, schoolId: user.schoolId, user: safeUser, expiresAt: Date.now() + ttl * 1000, authMode: 'apps-script'};
+}
+
+function configuredUser_(userId, schoolId) {
+  return authUsers_().find(function(candidate) { return candidate.id === userId && candidate.schoolId === schoolId && candidate.active !== false; }) || null;
+}
+
+function requireAnyRole_(body, roles) {
+  var user = requireAuth_(body);
+  if (!roles.some(function(role) { return user.roles.indexOf(role) !== -1; })) throw new Error('FORBIDDEN');
+  return user;
 }
 
 function requireAuth_(body, requiredRole) {
   if (!body || typeof body.sessionToken !== 'string' || !body.sessionToken || typeof body.schoolId !== 'string') throw new Error('Sesi tidak tersedia.');
-  var raw = CacheService.getScriptCache().get(sessionKey_(body.sessionToken));
-  if (!raw) throw new Error('SESSION_EXPIRED');
-  var user = JSON.parse(raw);
+  var spreadsheet = database_(body.schoolId);
+  var sheet = spreadsheet.getSheetByName('SESSION_STORE');
+  if (!sheet) throw new Error('SESSION_EXPIRED');
+  if (sheet.getLastRow() <= 1) throw new Error('SESSION_EXPIRED');
+  var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, SESSION_HEADER.length).getDisplayValues();
+  var row = null;
+  var tokenHash = digestHex_(body.sessionToken);
+  for (var i = values.length - 1; i >= 0; i--) if (safeEqual_(values[i][0], tokenHash) && (!body.sessionId || values[i][1] === body.sessionId)) { row = {index: i + 2, values: values[i]}; break; }
+  if (!row || row.values[5] || new Date(row.values[4]).getTime() <= Date.now()) throw new Error('SESSION_EXPIRED');
+  var user = configuredUser_(row.values[2], body.schoolId);
+  if (!user) throw new Error('FORBIDDEN');
   if (user.schoolId !== body.schoolId || (requiredRole && user.roles.indexOf(requiredRole) === -1)) throw new Error('FORBIDDEN');
-  return user;
+  return {id: user.id, schoolId: user.schoolId, email: user.email, name: user.name, roles: user.roles};
 }
+
+function revokeSession_(body) {
+  if (!body || !body.sessionToken || !body.schoolId) return;
+  var spreadsheet = database_(body.schoolId);
+  var sheet = spreadsheet.getSheetByName('SESSION_STORE');
+  if (!sheet) return;
+  if (sheet.getLastRow() <= 1) return;
+  var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, SESSION_HEADER.length).getDisplayValues();
+  var hash = digestHex_(body.sessionToken);
+  for (var i = values.length - 1; i >= 0; i++) if (safeEqual_(values[i][0], hash) && (!body.sessionId || values[i][1] === body.sessionId)) { sheet.getRange(i + 2, 6).setValue(new Date().toISOString()); return; }
+}
+
+function loginRateKey_(schoolId, email) { return 'easyschool:login:' + String(schoolId).toLowerCase() + ':' + String(email).toLowerCase().slice(0, 120); }
+function assertLoginAllowed_(schoolId, email) { if (Number(CacheService.getScriptCache().get(loginRateKey_(schoolId, email)) || '0') >= 5) throw new Error('RATE_LIMITED'); }
+function recordLoginFailure_(schoolId, email) { var cache = CacheService.getScriptCache(); var key = loginRateKey_(schoolId, email); cache.put(key, String(Number(cache.get(key) || '0') + 1), 900); }
+function clearLoginFailures_(schoolId, email) { CacheService.getScriptCache().remove(loginRateKey_(schoolId, email)); }
 
 function userOutput_(user) { return {id: user.id, schoolId: user.schoolId, email: user.email, name: user.name, roles: user.roles}; }
 
 function bootstrap_(body) {
   var user = requireAuth_(body);
   var spreadsheet = database_(body.schoolId);
-  var teachers = readTeachers_(spreadsheet, body.schoolId);
+  var teachers = user.roles.indexOf('ADMIN') !== -1 || user.roles.indexOf('TENAGA_ADMIN') !== -1 ? readTeachers_(spreadsheet, body.schoolId) : [];
   var revision = Number(meta_(spreadsheet, 'MASTER_GURU_REVISION', '1'));
-  return {school: {id: body.schoolId, name: property_('SCHOOL_NAME_' + body.schoolId, body.schoolId), code: property_('SCHOOL_CODE_' + body.schoolId, body.schoolId.toUpperCase()), city: property_('SCHOOL_CITY_' + body.schoolId, ''), activePeriod: property_('ACTIVE_PERIOD_' + body.schoolId, '2026/2027 · Ganjil')}, summary: {teachers: teachers.length, students: 0, classes: 0, pendingTransactions: 0}, revisions: [{key: body.schoolId + ':MASTER_GURU', schoolId: body.schoolId, dataset: 'MASTER_GURU', revision: revision, checkedAt: new Date().toISOString()}], teachers: teachers};
+  var profile = schoolProfile_(spreadsheet, body.schoolId);
+  return {school: profile, summary: {teachers: countDataRows_(spreadsheet, 'MASTER_GURU', TEACHER_HEADER), students: countDataRows_(spreadsheet, 'MASTER_SISWA', STUDENT_HEADER), classes: countDataRows_(spreadsheet, 'MASTER_KELAS', CLASS_HEADER), pendingTransactions: 0}, revisions: [{key: body.schoolId + ':MASTER_GURU', schoolId: body.schoolId, dataset: 'MASTER_GURU', revision: revision, checkedAt: new Date().toISOString()}], teachers: teachers};
 }
 
 function idempotency_(spreadsheet) { return sheet_(spreadsheet, 'IDEMPOTENCY_LOG', IDEMPOTENCY_HEADER); }
+function intents_(spreadsheet) { return sheet_(spreadsheet, 'TRANSACTION_INTENTS', INTENT_HEADER); }
+
+function sameTeachers_(left, right) {
+  function normalize(teachers) { return teachers.map(function(teacher) { return {id: teacher.id, schoolId: teacher.schoolId, name: teacher.name, employeeNumber: teacher.employeeNumber, subjects: teacher.subjects.slice().sort(), status: teacher.status, rev: Number(teacher.rev)}; }).sort(function(a, b) { return a.id.localeCompare(b.id); }); }
+  return JSON.stringify(normalize(left)) === JSON.stringify(normalize(right));
+}
+
+function findIntent_(spreadsheet, transactionId) {
+  var sheet = intents_(spreadsheet);
+  if (sheet.getLastRow() <= 1) return null;
+  var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, INTENT_HEADER.length).getDisplayValues();
+  for (var i = 0; i < values.length; i++) if (values[i][0] === transactionId) return {row: i + 2, values: values[i]};
+  return null;
+}
+
+function writeIntentRows_(spreadsheet, items, requestJson, baseRevision, target, serverRevision) {
+  var sheet = intents_(spreadsheet);
+  var targetJson = JSON.stringify(target);
+  var now = new Date().toISOString();
+  sheet.getRange(sheet.getLastRow() + 1, 1, items.length, INTENT_HEADER.length).setValues(items.map(function(item) { return [item.transactionId, item.fingerprint, requestJson, baseRevision, 'PREPARED', targetJson, serverRevision, now]; }));
+}
+
+function markIntentsCommitted_(spreadsheet, transactionIds) {
+  transactionIds.forEach(function(transactionId) { var intent = findIntent_(spreadsheet, transactionId); if (intent) intents_(spreadsheet).getRange(intent.row, 5).setValue('COMMITTED'); });
+}
 
 function existingReceipt_(spreadsheet, transactionId) {
   var sheet = idempotency_(spreadsheet);
@@ -155,19 +262,50 @@ function appendReceipt_(spreadsheet, item, response) {
   idempotency_(spreadsheet).appendRow([item.transactionId, item.fingerprint, JSON.stringify({acknowledgements: [acknowledgement], teachers: response.teachers, serverRevision: response.serverRevision}), new Date().toISOString()]);
 }
 
+function applyTeacherItems_(base, items, schoolId, user, currentRevision) {
+  items.forEach(function(item) { if (item.schoolId !== schoolId || item.userId !== user.id || item.baseRevision !== currentRevision || item.entityType !== 'TEACHER') throw new Error('CONFLICT'); });
+  var working = base.map(function(teacher) { return Object.assign({}, teacher, {subjects: teacher.subjects.slice()}); });
+  items.forEach(function(item) {
+    var index = working.findIndex(function(teacher) { return teacher.id === item.entityId; });
+    if (item.operation === 'CREATE') {
+      if (index !== -1 || !item.payload) throw new Error('VALIDATION');
+      working.push(teacherRow_(item.payload, schoolId, 1));
+    } else if (item.operation === 'UPDATE') {
+      if (index === -1 || !item.payload) throw new Error('VALIDATION');
+      working[index] = teacherRow_(item.payload, schoolId, working[index].rev + 1);
+    } else if (item.operation === 'DELETE') {
+      if (index === -1) throw new Error('VALIDATION');
+      working.splice(index, 1);
+    } else throw new Error('VALIDATION');
+  });
+  return working;
+}
+
+function acknowledgementsFor_(items, teachers, serverRevision, alreadyApplied) {
+  return items.map(function(item) { return {transactionId: item.transactionId, serverRevision: serverRevision, alreadyApplied: !!alreadyApplied, teacher: item.operation === 'DELETE' ? null : teachers.find(function(teacher) { return teacher.id === item.entityId; }) || null}; });
+}
+
+function completeTransaction_(spreadsheet, items, target, serverRevision, alreadyApplied) {
+  var acknowledgements = acknowledgementsFor_(items, target, serverRevision, alreadyApplied);
+  var result = {acknowledgements: acknowledgements, teachers: target, serverRevision: serverRevision};
+  items.forEach(function(item) { appendReceipt_(spreadsheet, item, result); });
+  markIntentsCommitted_(spreadsheet, items.map(function(item) { return item.transactionId; }));
+  return result;
+}
+
 function submitOutbox_(body) {
-  var user = requireAuth_(body, 'ADMIN');
-  if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > 50) throw new Error('Antrean tidak valid.');
+  var user = requireAnyRole_(body, ['ADMIN', 'TENAGA_ADMIN']);
+  if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > 50) throw new Error('Antrean kosong atau melebihi batas 50 operasi.');
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) throw new Error('BUSY');
   try {
     var spreadsheet = database_(body.schoolId);
     var all = readTeachers_(spreadsheet, body.schoolId);
     var currentRevision = Number(meta_(spreadsheet, 'MASTER_GURU_REVISION', '1'));
-    var newItems = [];
     var receipts = [];
+    var newItems = [];
     body.items.forEach(function(item) {
-      if (!item || typeof item.transactionId !== 'string' || typeof item.fingerprint !== 'string') throw new Error('Transaksi tidak valid.');
+      if (!item || typeof item.transactionId !== 'string' || typeof item.fingerprint !== 'string') throw new Error('INVALID');
       var old = existingReceipt_(spreadsheet, item.transactionId);
       if (old) {
         if (old.fingerprint !== item.fingerprint) throw new Error('IDEMPOTENCY_CONFLICT');
@@ -175,33 +313,35 @@ function submitOutbox_(body) {
       } else newItems.push(item);
     });
     if (!newItems.length) return {acknowledgements: receipts, teachers: all, serverRevision: currentRevision};
-    newItems.forEach(function(item) { if (item.schoolId !== body.schoolId || item.userId !== user.id || item.baseRevision !== currentRevision || item.entityType !== 'TEACHER') throw new Error('CONFLICT'); });
-    var working = all.map(function(teacher) { return Object.assign({}, teacher, {subjects: teacher.subjects.slice()}); });
-    var acknowledgements = [];
-    newItems.forEach(function(item) {
-      var index = working.findIndex(function(teacher) { return teacher.id === item.entityId; });
-      if (item.operation === 'CREATE') {
-        if (index !== -1) throw new Error('VALIDATION');
-        working.push(teacherRow_(item.payload, body.schoolId, 1));
-        acknowledgements.push({transactionId: item.transactionId, serverRevision: currentRevision + newItems.length, alreadyApplied: false, teacher: working[working.length - 1]});
-      } else if (item.operation === 'UPDATE') {
-        if (index === -1) throw new Error('VALIDATION');
-        working[index] = teacherRow_(item.payload, body.schoolId, working[index].rev + 1);
-        acknowledgements.push({transactionId: item.transactionId, serverRevision: currentRevision + newItems.length, alreadyApplied: false, teacher: working[index]});
-      } else if (item.operation === 'DELETE') {
-        if (index === -1) throw new Error('VALIDATION');
-        working.splice(index, 1);
-        acknowledgements.push({transactionId: item.transactionId, serverRevision: currentRevision + newItems.length, alreadyApplied: false, teacher: null});
-      } else throw new Error('VALIDATION');
-    });
-    var newRevision = currentRevision + newItems.length;
-    writeTeachers_(spreadsheet, working);
-    setMeta_(spreadsheet, 'MASTER_GURU_REVISION', newRevision);
-    var result = {acknowledgements: acknowledgements, teachers: working, serverRevision: newRevision};
-    newItems.forEach(function(item) { appendReceipt_(spreadsheet, item, result); });
+
+    var prepared = findIntent_(spreadsheet, newItems[0].transactionId);
+    if (prepared && prepared.values[4] === 'PREPARED') {
+      if (prepared.values[1] !== newItems[0].fingerprint) throw new Error('IDEMPOTENCY_CONFLICT');
+      var preparedTarget = JSON.parse(prepared.values[5]);
+      var preparedRevision = Number(prepared.values[6]);
+      var preparedRequest = JSON.parse(prepared.values[2]);
+      var preparedItems = preparedRequest.items;
+      if (!preparedItems || preparedItems.length !== newItems.length || !preparedItems.every(function(item, index) { return item.transactionId === newItems[index].transactionId && item.fingerprint === newItems[index].fingerprint; })) throw new Error('IDEMPOTENCY_CONFLICT');
+      if (sameTeachers_(all, preparedTarget) && currentRevision === preparedRevision) return {acknowledgements: receipts.concat(completeTransaction_(spreadsheet, preparedItems, preparedTarget, preparedRevision, true).acknowledgements), teachers: all, serverRevision: currentRevision};
+      if (currentRevision !== Number(prepared.values[3])) throw new Error('CONFLICT');
+      writeTeachers_(spreadsheet, preparedTarget);
+      setMeta_(spreadsheet, 'MASTER_GURU_REVISION', preparedRevision);
+      all = readTeachers_(spreadsheet, body.schoolId);
+      if (!sameTeachers_(all, preparedTarget)) throw new Error('VERIFY');
+      var resumed = completeTransaction_(spreadsheet, preparedItems, preparedTarget, preparedRevision, false);
+      return {acknowledgements: receipts.concat(resumed.acknowledgements), teachers: all, serverRevision: preparedRevision};
+    }
+
+    var target = applyTeacherItems_(all, newItems, body.schoolId, user, currentRevision);
+    var serverRevision = currentRevision + newItems.length;
+    var requestJson = JSON.stringify({schoolId: body.schoolId, userId: user.id, items: newItems});
+    writeIntentRows_(spreadsheet, newItems, requestJson, currentRevision, target, serverRevision);
+    writeTeachers_(spreadsheet, target);
+    setMeta_(spreadsheet, 'MASTER_GURU_REVISION', serverRevision);
     var verified = readTeachers_(spreadsheet, body.schoolId);
-    if (verified.length !== working.length) throw new Error('VERIFY');
-    return {acknowledgements: receipts.concat(acknowledgements), teachers: verified, serverRevision: newRevision};
+    if (!sameTeachers_(verified, target)) throw new Error('VERIFY');
+    var result = completeTransaction_(spreadsheet, newItems, target, serverRevision, false);
+    return {acknowledgements: receipts.concat(result.acknowledgements), teachers: verified, serverRevision: serverRevision};
   } finally { lock.releaseLock(); }
 }
 
@@ -216,14 +356,17 @@ function doPost(e) {
     var body = JSON.parse(raw);
     var action = body.action;
     if (action === 'login') {
-      var user = authUsers_().find(function(candidate) { return candidate.active !== false && candidate.schoolId === body.schoolId && String(candidate.email).toLowerCase() === String(body.email).toLowerCase() && typeof body.password === 'string' && hash_(candidate.salt, body.password) === candidate.passwordHash; });
-      return user ? success_(createSession_(user)) : failure_('AUTH_INVALID', 'Email, kata sandi, atau sekolah tidak sesuai.', false);
+      assertLoginAllowed_(body.schoolId, body.email);
+      var user = authUsers_().find(function(candidate) { return candidate.active !== false && candidate.schoolId === body.schoolId && String(candidate.email).toLowerCase() === String(body.email).toLowerCase() && typeof body.password === 'string' && safeEqual_(hash_(candidate.salt, body.password), candidate.passwordHash); });
+      if (!user) { recordLoginFailure_(body.schoolId, body.email); return failure_('AUTH_INVALID', 'Email, kata sandi, atau sekolah tidak sesuai.', false); }
+      clearLoginFailures_(body.schoolId, body.email);
+      return success_(createSession_(user));
     }
     if (action === 'validateSession') return success_(userOutput_(requireAuth_(body)));
     if (action === 'bootstrap') return success_(bootstrap_(body));
-    if (action === 'getTeachers') { requireAuth_(body); var ss = database_(body.schoolId); return success_({teachers: readTeachers_(ss, body.schoolId), revision: Number(meta_(ss, 'MASTER_GURU_REVISION', '1'))}); }
+    if (action === 'getTeachers') { requireAnyRole_(body, ['ADMIN', 'TENAGA_ADMIN']); var ss = database_(body.schoolId); return success_({teachers: readTeachers_(ss, body.schoolId), revision: Number(meta_(ss, 'MASTER_GURU_REVISION', '1'))}); }
     if (action === 'submitOutbox') return success_(submitOutbox_(body));
-    if (action === 'logout') { if (body.sessionToken) CacheService.getScriptCache().remove(sessionKey_(body.sessionToken)); return success_(null); }
+    if (action === 'logout') { try { revokeSession_(body); } catch (logoutError) { /* logout harus idempotent */ } return success_(null); }
     return failure_('INVALID_ACTION', 'Aksi API tidak dikenal.', false);
   } catch (err) {
     var message = String(err && err.message || 'Permintaan gagal.');
@@ -231,6 +374,7 @@ function doPost(e) {
     if (message === 'FORBIDDEN') return failure_('FORBIDDEN', 'Pengguna tidak memiliki izin untuk aksi ini.', false);
     if (message === 'CONFLICT') return failure_('CONFLICT', 'Data server berubah. Tinjau data sebelum mengirim ulang.', false);
     if (message === 'BUSY') return failure_('BUSY', 'Server sedang sibuk. Coba lagi.', true);
+    if (message === 'RATE_LIMITED') return failure_('RATE_LIMITED', 'Terlalu banyak percobaan login. Coba lagi dalam 15 menit.', true);
     return failure_('ERROR', 'Permintaan tidak valid atau penyimpanan belum terkonfirmasi.', false);
   }
 }
