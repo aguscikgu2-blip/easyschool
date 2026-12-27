@@ -1,0 +1,18 @@
+{
+  "schools": [
+    { "id": "school-a", "name": "SMP Nusantara 01", "code": "NUSA01", "city": "Bengkalis" },
+    { "id": "school-b", "name": "SMP Harapan 02", "code": "HARAP02", "city": "Dumai" }
+  ],
+  "users": [
+    { "id": "user-admin-a", "schoolId": "school-a", "email": "admin@demo.local", "name": "Aulia Rahman", "roles": ["ADMIN"] },
+    { "id": "user-piket-a", "schoolId": "school-a", "email": "piket@demo.local", "name": "Bima Saputra", "roles": ["GURU_PIKET"] },
+    { "id": "user-guru-a", "schoolId": "school-a", "email": "guru@demo.local", "name": "Citra Lestari", "roles": ["GURU_MAPEL"] },
+    { "id": "user-admin-b", "schoolId": "school-b", "email": "admin@harapan.local", "name": "Dina Pratiwi", "roles": ["ADMIN"] }
+  ],
+  "teachers": [
+    { "id": "GR001", "schoolId": "school-a", "name": "Citra Lestari", "employeeNumber": "19870001", "subjects": ["Bahasa Indonesia"], "status": "AKTIF", "rev": 1 },
+    { "id": "GR002", "schoolId": "school-a", "name": "Dedi Kurniawan", "employeeNumber": "19870002", "subjects": ["Matematika"], "status": "AKTIF", "rev": 1 },
+    { "id": "GR003", "schoolId": "school-a", "name": "Erna Wati", "employeeNumber": "19870003", "subjects": ["IPA"], "status": "NONAKTIF", "rev": 1 },
+    { "id": "GR101", "schoolId": "school-b", "name": "Fajar Hidayat", "employeeNumber": "19880001", "subjects": ["IPS"], "status": "AKTIF", "rev": 1 }
+  ]
+}
