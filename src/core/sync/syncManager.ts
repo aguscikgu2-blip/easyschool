@@ -1,6 +1,7 @@
 import { api } from '../api'
 import { db } from '../database/db'
 import { getPendingOutbox } from '../outbox/repository'
+import { secureRandomInt } from '../security/crypto'
 import type { OutboxStatus, Session } from '../../types/domain'
 
 export interface SyncSnapshot {
@@ -13,7 +14,11 @@ export interface SyncSnapshot {
 const MAX_RETRIES = 6
 
 function emit(schoolId: string): void {
-  window.dispatchEvent(new CustomEvent('easyschool:sync', { detail: { schoolId } }))
+  if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') window.dispatchEvent(new CustomEvent('easyschool:sync', { detail: { schoolId } }))
+}
+
+function networkAvailable(): boolean {
+  return typeof navigator === 'undefined' || navigator.onLine !== false
 }
 
 export class SyncManager {
@@ -21,15 +26,19 @@ export class SyncManager {
   private timers = new Map<string, number>()
 
   async snapshot(schoolId: string): Promise<SyncSnapshot> {
-    const items = await db.outbox.where('schoolId').equals(schoolId).toArray()
-    const meta = await db.syncMeta.get(`${schoolId}:current`)
-    const pending = items.filter((item) => item.status !== 'SYNCED').length
-    return { state: !navigator.onLine ? 'offline' : 'idle', pending, lastSyncAt: meta?.lastSyncAt }
+    try {
+      const items = await db.outbox.where('schoolId').equals(schoolId).toArray()
+      const meta = await db.syncMeta.get(`${schoolId}:current`)
+      const pending = items.filter((item) => item.status !== 'SYNCED').length
+      return { state: !networkAvailable() ? 'offline' : 'idle', pending, lastSyncAt: meta?.lastSyncAt }
+    } catch {
+      return { state: 'error', pending: 0, message: 'Penyimpanan lokal tidak dapat diakses. Periksa izin browser lalu coba lagi.' }
+    }
   }
 
   async sync(session: Session): Promise<SyncSnapshot> {
     if (this.inFlight) return this.snapshot(session.schoolId)
-    if (!navigator.onLine) return { ...(await this.snapshot(session.schoolId)), state: 'offline', message: 'Menunggu koneksi internet.' }
+    if (!networkAvailable()) return { ...(await this.snapshot(session.schoolId)), state: 'offline', message: 'Menunggu koneksi internet.' }
     this.inFlight = true
     try {
       const items = await getPendingOutbox(session.schoolId)
@@ -55,7 +64,7 @@ export class SyncManager {
       }
       const error = response.error ?? { code: 'UNKNOWN', message: 'Sinkronisasi belum terkonfirmasi.' }
       const nextStatus: OutboxStatus = error.code === 'CONFLICT' || error.code === 'IDEMPOTENCY_CONFLICT' ? 'CONFLICT' : error.code === 'SESSION_EXPIRED' || error.code === 'FORBIDDEN' || error.code === 'VALIDATION' ? 'FAILED' : 'RETRY'
-      const nextAttempt = new Date(Date.now() + Math.min(60_000, 1_000 * 2 ** Math.min(items[0].retryCount, 6)) + Math.round(Math.random() * 400)).toISOString()
+      const nextAttempt = new Date(Date.now() + Math.min(60_000, 1_000 * 2 ** Math.min(items[0].retryCount, 6)) + secureRandomInt(401)).toISOString()
       await db.transaction('rw', db.outbox, async () => {
         await Promise.all(items.map((item) => db.outbox.update(item.transactionId, { status: nextStatus, retryCount: item.retryCount + 1, nextAttemptAt: nextAttempt, lastError: error.message })))
       })
@@ -63,8 +72,12 @@ export class SyncManager {
       return { ...(await this.snapshot(session.schoolId)), state: 'error', message: error.message }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Sinkronisasi gagal.'
-      const items = await db.outbox.where('schoolId').equals(session.schoolId).toArray()
-      await Promise.all(items.filter((item) => item.status === 'SYNCING').map((item) => db.outbox.update(item.transactionId, { status: item.retryCount + 1 >= MAX_RETRIES ? 'FAILED' : 'RETRY', retryCount: item.retryCount + 1, nextAttemptAt: new Date(Date.now() + 3000).toISOString(), lastError: message })))
+      try {
+        const items = await db.outbox.where('schoolId').equals(session.schoolId).toArray()
+        await Promise.all(items.filter((item) => item.status === 'SYNCING').map((item) => db.outbox.update(item.transactionId, { status: item.retryCount + 1 >= MAX_RETRIES ? 'FAILED' : 'RETRY', retryCount: item.retryCount + 1, nextAttemptAt: new Date(Date.now() + 3000).toISOString(), lastError: message })))
+      } catch {
+        return { state: 'error', pending: 0, message: 'Sinkronisasi gagal karena penyimpanan lokal tidak tersedia.' }
+      }
       emit(session.schoolId)
       return { ...(await this.snapshot(session.schoolId)), state: 'error', message }
     } finally {

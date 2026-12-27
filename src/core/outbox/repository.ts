@@ -1,5 +1,6 @@
 import { db, scopedTeachers } from '../database/db'
 import { fingerprint } from './fingerprint'
+import { createSecureId } from '../security/crypto'
 import type { OutboxItem, Operation, Session, Teacher } from '../../types/domain'
 
 export interface TeacherDraft {
@@ -56,7 +57,7 @@ export async function saveTeacherLocal(session: Session, draft: TeacherDraft, pr
   const operation: Operation = previous ? 'UPDATE' : 'CREATE'
   const teacher = toTeacher(session, draft, previous)
   const revision = await db.revisions.get(`${session.schoolId}:MASTER_GURU`)
-  const transactionId = crypto.randomUUID()
+  const transactionId = createSecureId()
   const item: OutboxItem = {
     transactionId,
     schoolId: session.schoolId,
@@ -81,7 +82,7 @@ export async function saveTeacherLocal(session: Session, draft: TeacherDraft, pr
 export async function deleteTeacherLocal(session: Session, teacher: Teacher): Promise<OutboxItem> {
   const revision = await db.revisions.get(`${session.schoolId}:MASTER_GURU`)
   const item: OutboxItem = {
-    transactionId: crypto.randomUUID(),
+    transactionId: createSecureId(),
     schoolId: session.schoolId,
     userId: session.user.id,
     entityType: 'TEACHER',

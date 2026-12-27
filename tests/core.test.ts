@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { mockApi, resetMockState } from '../src/core/api/mockApi'
 import { fingerprint } from '../src/core/outbox/fingerprint'
 import { validateTeacherDraft } from '../src/core/outbox/repository'
+import { createSecureId } from '../src/core/security/crypto'
+import { formatSchoolDate } from '../src/core/config/schoolTime'
 import type { OutboxItem, Session } from '../src/types/domain'
 
 function session(userId = 'user-admin-a', schoolId = 'school-a'): Session {
@@ -19,6 +21,15 @@ describe('core local-first contracts', () => {
   it('fingerprint is stable for key order and validation rejects spreadsheet formulas', () => {
     expect(fingerprint({ b: 2, a: 1 })).toBe(fingerprint({ a: 1, b: 2 }))
     expect(validateTeacherDraft({ id: 'GR009', name: '=HYPERLINK("x")', employeeNumber: '19900009', subjects: ['IPA'], status: 'AKTIF' })).toContain('diawali')
+  })
+
+  it('creates a UUID with getRandomValues when randomUUID is unavailable', () => {
+    const id = createSecureId({ getRandomValues: (bytes) => { new Uint8Array(bytes.buffer as ArrayBuffer, bytes.byteOffset, bytes.byteLength).fill(7); return bytes } })
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+  })
+
+  it('formats the school date in Asia/Jakarta with the correct weekday', () => {
+    expect(formatSchoolDate(new Date('2026-12-27T03:00:00.000Z'))).toBe('Minggu, 27 Desember 2026')
   })
 
   it('enforces school isolation during authentication and mutation', async () => {

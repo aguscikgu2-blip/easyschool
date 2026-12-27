@@ -2,28 +2,34 @@ import type { Session } from '../../types/domain'
 
 const SESSION_KEY = 'easyschool.session.v1'
 
+function safeStorage(): Storage | null {
+  try { return sessionStorage } catch { return null }
+}
+
 export function loadSession(): Session | null {
   try {
-    const raw = sessionStorage.getItem(SESSION_KEY)
+    const raw = safeStorage()?.getItem(SESSION_KEY)
     if (!raw) return null
     const session = JSON.parse(raw) as Session
     if (session.expiresAt <= Date.now()) {
-      sessionStorage.removeItem(SESSION_KEY)
+      safeStorage()?.removeItem(SESSION_KEY)
       return null
     }
     return session
   } catch {
-    sessionStorage.removeItem(SESSION_KEY)
+    safeStorage()?.removeItem(SESSION_KEY)
     return null
   }
 }
 
 export function saveSession(session: Session): void {
-  sessionStorage.setItem(SESSION_KEY, JSON.stringify(session))
+  const store = safeStorage()
+  if (!store) throw new Error('Penyimpanan sesi browser tidak tersedia. Izinkan storage lalu coba lagi.')
+  store.setItem(SESSION_KEY, JSON.stringify(session))
 }
 
 export function clearSession(): void {
-  sessionStorage.removeItem(SESSION_KEY)
+  safeStorage()?.removeItem(SESSION_KEY)
 }
 
 export function sessionExpired(session: Session | null): boolean {

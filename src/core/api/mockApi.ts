@@ -1,5 +1,6 @@
 import type { ApiClient, ApiResponse, BootstrapData, LoginInput, OutboxItem, Session, SyncAcknowledgement, SyncResult, Teacher, User } from '../../types/domain'
 import { demoSchools, demoTeachers, demoUsers, schoolFor, summaryFor } from '../../fixtures/demoData'
+import { createSecureId } from '../security/crypto'
 
 type ServerState = { teachers: Teacher[]; revision: number; receipts: Map<string, { fingerprint: string; result: SyncResult }> }
 const states = new Map<string, ServerState>()
@@ -34,7 +35,7 @@ export const mockApi: ApiClient = {
     const user = demoUsers.find((candidate) => candidate.schoolId === input.schoolId && candidate.email.toLowerCase() === input.email.toLowerCase() && candidate.password === input.password)
     if (!user) return fail('AUTH_INVALID', 'Email, kata sandi, atau sekolah tidak sesuai.')
     const { password: _password, ...safeUser } = user
-    return ok({ sessionId: crypto.randomUUID(), schoolId: user.schoolId, user: safeUser, expiresAt: Date.now() + 8 * 60 * 60 * 1000, authMode: 'development' as const })
+    return ok({ sessionId: createSecureId(), schoolId: user.schoolId, user: safeUser, expiresAt: Date.now() + 8 * 60 * 60 * 1000, authMode: 'development' as const })
   },
 
   async validateSession(session) {
