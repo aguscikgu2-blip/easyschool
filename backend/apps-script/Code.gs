@@ -134,19 +134,48 @@ function writeTeachers_(spreadsheet, teachers) {
   }
 }
 
+
 function passwordHash_(salt, password, iterations) {
-  // PBKDF2-like HMAC derivation available in Apps Script. Passwords are never stored plaintext.
-  var rounds = Math.max(10000, Math.min(Number(iterations || 12000), 50000));
+  // PBKDF2-HMAC-SHA256
+  var rounds = Math.max(
+    10000,
+    Math.min(Number(iterations || 12000), 50000)
+  );
+
   var saltBytes = Utilities.newBlob(String(salt)).getBytes();
+
+  var passwordBytes = Utilities.newBlob(
+    String(password)
+  ).getBytes();
+
   saltBytes.push(0, 0, 0, 1);
-  var u = Utilities.computeHmacSha256Signature(saltBytes, String(password));
+
+  var u = Utilities.computeHmacSha256Signature(
+    saltBytes,
+    passwordBytes
+  );
+
   var result = u.slice();
+
   for (var i = 1; i < rounds; i++) {
-    u = Utilities.computeHmacSha256Signature(u, String(password));
-    for (var j = 0; j < result.length; j++) result[j] = result[j] ^ u[j];
+
+    u = Utilities.computeHmacSha256Signature(
+      u,
+      passwordBytes
+    );
+
+    for (var j = 0; j < result.length; j++) {
+      result[j] = result[j] ^ u[j];
+    }
+
   }
-  return result.map(function(byte) { var value = byte < 0 ? byte + 256 : byte; return ('0' + value.toString(16)).slice(-2); }).join('');
+
+  return result.map(function(byte) {
+    var value = byte & 255;
+    return ('0' + value.toString(16)).slice(-2);
+  }).join('');
 }
+
 
 function hash_(salt, password) {
   return passwordHash_(salt, password, property_('PASSWORD_ITERATIONS', '12000'));
