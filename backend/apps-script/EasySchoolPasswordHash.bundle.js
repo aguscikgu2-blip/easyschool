@@ -499,14 +499,23 @@ var EasySchoolPasswordHash = (() => {
   var PASSWORD_ITERATIONS_MAX = 5e4;
   function normalizePasswordIterations(iterations) {
     const value = Number(iterations || 12e3);
-    return Math.max(PASSWORD_ITERATIONS_MIN, Math.min(value, PASSWORD_ITERATIONS_MAX));
+    return Math.max(
+      PASSWORD_ITERATIONS_MIN,
+      Math.min(value, PASSWORD_ITERATIONS_MAX)
+    );
   }
   function derivePasswordHashBytes(salt, password, iterations) {
     const saltBytes = new Uint8Array(salt);
-    const saltBlock = new Uint8Array(saltBytes.length + 4);
-    saltBlock.set(saltBytes);
-    saltBlock.set([0, 0, 0, 1], saltBytes.length);
-    const derived = pbkdf2(sha256, new Uint8Array(password), saltBlock, { c: normalizePasswordIterations(iterations), dkLen: PASSWORD_HASH_BYTES });
+    const passwordBytes = new Uint8Array(password);
+    const derived = pbkdf2(
+      sha256,
+      passwordBytes,
+      saltBytes,
+      {
+        c: normalizePasswordIterations(iterations),
+        dkLen: PASSWORD_HASH_BYTES
+      }
+    );
     return bytesToHex(derived);
   }
   return __toCommonJS(passwordHash_entry_exports);
