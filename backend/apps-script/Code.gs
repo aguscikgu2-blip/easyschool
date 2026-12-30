@@ -135,12 +135,14 @@ function writeTeachers_(spreadsheet, teachers) {
 }
 
 
-function passwordHash_(salt, password, iterations) {
+function normalizePasswordIterations_(iterations) {
+  return Math.max(10000, Math.min(Number(iterations || 12000), 50000));
+}
+
+// Kept unchanged as a rollback path and for verifying old deployments.
+function legacyPasswordHash_(salt, password, iterations) {
   // PBKDF2-HMAC-SHA256
-  var rounds = Math.max(
-    10000,
-    Math.min(Number(iterations || 12000), 50000)
-  );
+  var rounds = normalizePasswordIterations_(iterations);
 
   var saltBytes = Utilities.newBlob(String(salt)).getBytes();
 
@@ -176,6 +178,15 @@ function passwordHash_(salt, password, iterations) {
   }).join('');
 }
 
+function passwordHash_(salt, password, iterations) {
+  var rounds = normalizePasswordIterations_(iterations);
+  var implementation = String(property_('PASSWORD_HASH_IMPLEMENTATION', 'legacy')).toLowerCase();
+  if (implementation === 'noble') {
+    if (typeof EasySchoolPasswordHash === 'undefined' || !EasySchoolPasswordHash.derive) throw new Error('PASSWORD_HASH_BUNDLE_MISSING');
+    return EasySchoolPasswordHash.derive(Utilities.newBlob(String(salt)).getBytes(), Utilities.newBlob(String(password)).getBytes(), rounds);
+  }
+  return legacyPasswordHash_(salt, password, rounds);
+}
 
 function hash_(salt, password) {
   return passwordHash_(salt, password, property_('PASSWORD_ITERATIONS', '12000'));
@@ -185,14 +196,45 @@ function hash_(salt, password) {
  * Manual performance check. The password is supplied only at execution time,
  * is never logged or persisted, and is intentionally not a production login.
  */
+function benchmarkStats_(samples) {
+  var ordered = samples.slice().sort(function(a, b) { return a - b; });
+  return {
+    minMs: ordered[0],
+    medianMs: ordered[Math.floor(ordered.length / 2)],
+    averageMs: samples.reduce(function(total, value) { return total + value; }, 0) / samples.length,
+    maxMs: ordered[ordered.length - 1]
+  };
+}
+
 function benchmarkPasswordHash(iterations, samples, password) {
-  var rounds = Number(iterations || property_('PASSWORD_ITERATIONS', '12000'));
-  var count = Math.max(1, Number(samples || 3));
+  var rounds = normalizePasswordIterations_(iterations || property_('PASSWORD_ITERATIONS', '12000'));
+  var count = Math.max(5, Number(samples || 5));
   if (!password) throw new Error('Password benchmark harus diberikan saat eksekusi.');
-  var started = new Date().getTime();
-  for (var i = 0; i < count; i++) passwordHash_('benchmark-salt-' + i, String(password), rounds);
-  var elapsedMs = new Date().getTime() - started;
-  return {iterations: rounds, samples: count, totalMs: elapsedMs, averageMs: elapsedMs / count};
+  if (typeof EasySchoolPasswordHash === 'undefined' || !EasySchoolPasswordHash.derive) throw new Error('PASSWORD_HASH_BUNDLE_MISSING');
+  var legacySamples = [];
+  var nobleSamples = [];
+  var legacyHash = '';
+  var nobleHash = '';
+  for (var i = 0; i < count; i++) {
+    var salt = 'benchmark-salt';
+    var started = new Date().getTime();
+    legacyHash = legacyPasswordHash_(salt, String(password), rounds);
+    legacySamples.push(new Date().getTime() - started);
+    started = new Date().getTime();
+    nobleHash = EasySchoolPasswordHash.derive(Utilities.newBlob(salt).getBytes(), Utilities.newBlob(String(password)).getBytes(), rounds);
+    nobleSamples.push(new Date().getTime() - started);
+  }
+  var legacy = benchmarkStats_(legacySamples);
+  var noble = benchmarkStats_(nobleSamples);
+  return {
+    iterations: rounds,
+    samples: count,
+    legacy: legacy,
+    noble: noble,
+    speedupFactor: legacy.averageMs / Math.max(noble.averageMs, 0.001),
+    hashesMatch: legacyHash === nobleHash,
+    library: EasySchoolPasswordHash.version || '@noble/hashes@1.8.0'
+  };
 }
 
 function authUsers_() {
@@ -235,7 +277,7 @@ function requireAuth_(body, requiredRole) {
   var user = configuredUser_(row.values[2], body.schoolId);
   if (!user) throw new Error('FORBIDDEN');
   if (user.schoolId !== body.schoolId || (requiredRole && user.roles.indexOf(requiredRole) === -1)) throw new Error('FORBIDDEN');
-  return {id: user.id, schoolId: user.schoolId, email: user.email, name: user.name, roles: user.roles};
+  return {id: user.id, schoolId: user.schoolId, email: user.email, name: user.name, roles: user.roles, _spreadsheet: spreadsheet};
 }
 
 function revokeSession_(body) {
@@ -258,7 +300,9 @@ function userOutput_(user) { return {id: user.id, schoolId: user.schoolId, email
 
 function bootstrap_(body) {
   var user = requireAuth_(body);
-  var spreadsheet = database_(body.schoolId);
+  // requireAuth_ already opened and validated the school database. Reuse it
+  // for bootstrap instead of opening the same Spreadsheet twice in one call.
+  var spreadsheet = user._spreadsheet;
   var teachers = user.roles.indexOf('ADMIN') !== -1 || user.roles.indexOf('TENAGA_ADMIN') !== -1 ? readTeachers_(spreadsheet, body.schoolId) : [];
   var revision = Number(meta_(spreadsheet, 'MASTER_GURU_REVISION', '1'));
   var profile = schoolProfile_(spreadsheet, body.schoolId);
@@ -342,7 +386,8 @@ function submitOutbox_(body) {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) throw new Error('BUSY');
   try {
-    var spreadsheet = database_(body.schoolId);
+    // Authentication already opened the school database for this request.
+    var spreadsheet = user._spreadsheet;
     var all = readTeachers_(spreadsheet, body.schoolId);
     var currentRevision = Number(meta_(spreadsheet, 'MASTER_GURU_REVISION', '1'));
     var receipts = [];
@@ -407,7 +452,7 @@ function doPost(e) {
     }
     if (action === 'validateSession') return success_(userOutput_(requireAuth_(body)));
     if (action === 'bootstrap') return success_(bootstrap_(body));
-    if (action === 'getTeachers') { requireAnyRole_(body, ['ADMIN', 'TENAGA_ADMIN']); var ss = database_(body.schoolId); return success_({teachers: readTeachers_(ss, body.schoolId), revision: Number(meta_(ss, 'MASTER_GURU_REVISION', '1'))}); }
+    if (action === 'getTeachers') { var teacherUser = requireAnyRole_(body, ['ADMIN', 'TENAGA_ADMIN']); var ss = teacherUser._spreadsheet; return success_({teachers: readTeachers_(ss, body.schoolId), revision: Number(meta_(ss, 'MASTER_GURU_REVISION', '1'))}); }
     if (action === 'submitOutbox') return success_(submitOutbox_(body));
     if (action === 'logout') { try { revokeSession_(body); } catch (logoutError) { /* logout harus idempotent */ } return success_(null); }
     return failure_('INVALID_ACTION', 'Aksi API tidak dikenal.', false);

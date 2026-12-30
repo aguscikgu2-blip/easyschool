@@ -34,7 +34,7 @@ export function LoginPage() {
         {initializationError && <button type="button" className="secondary-button retry-button" onClick={() => void retryInitialization()}>Coba lagi</button>}
         <button className="primary-button login-button" disabled={loading}>{loading ? 'Memeriksa aksesâ€¦' : <>Masuk ke EasySchool <ArrowRight size={18} /></>}</button>
       </form>
-      <div className="login-footer"><span className="mode-pill"><span className="status-dot" />{environment}</span><span>v0.1.3-dev</span></div>
+      <div className="login-footer"><span className="mode-pill"><span className="status-dot" />{environment}</span><span>v0.1.4-dev</span></div>
     </section>
     <aside className="login-aside"><div className="aside-quote"><span className="quote-mark">â€œ</span><p>Data sekolah tetap teratur, bahkan ketika internet sedang tidak bersahabat.</p><small>Prinsip local-first EasySchool</small></div><div className="aside-stats"><div><strong>3</strong><span>modul inti</span></div><div><strong>1</strong><span>ruang kerja sekolah</span></div><div><strong>âˆž</strong><span>siap dikembangkan</span></div></div></aside>
   </main>

@@ -10,6 +10,9 @@ describe('Apps Script staging source contract', () => {
     expect(code).toContain('SESSION_STORE')
     expect(code).toContain('TRANSACTION_INTENTS')
     expect(code).toContain('RATE_LIMITED')
+    expect(code).toContain('PASSWORD_HASH_IMPLEMENTATION')
+    expect(code).toContain('legacyPasswordHash_')
+    expect(code).toContain('benchmarkStats_')
     expect(code).not.toContain('LAB_WRITE_KEY')
   })
 

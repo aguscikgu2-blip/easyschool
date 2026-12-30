@@ -21,12 +21,12 @@
 
 ## PBKDF2 measurement
 
-Apps Script retains the existing PBKDF2-HMAC-SHA256 algorithm and compatible password hashes. Run `benchmarkPasswordHash(12000, 3, '<synthetic password supplied at runtime>')` in the staging editor to record the runtime average. The password is not stored or logged. Do not lower `PASSWORD_ITERATIONS` to compensate for a slow runtime; adjust operational timeout only after recording the staging result.
+Apps Script retains the existing PBKDF2-HMAC-SHA256 algorithm and compatible password hashes. The 0.1.4-dev candidate adds a separately gated implementation and benchmark; see `docs/AUTH_PERFORMANCE_OPTIMIZATION.md`. Do not lower `PASSWORD_ITERATIONS` to compensate for a slow runtime.
 
 ## Verification
 
 - `npm run typecheck` — passed.
-- `npm test` — passed, 23 tests across 5 files; the original 13 tests remain green and 10 focused stability tests were added.
+- `npm test` — passed, 29 tests across 6 files; the original 13 tests remain green.
 - `npm run build` — passed with production Apps Script configuration from the local environment.
 - Apps Script `GET` health check — HTTP 200 during this run. No staging login or physical-device test was claimed because credentials/device access were not provided.
 - `git diff --check` — passed; only line-ending normalization warnings were reported by Git.

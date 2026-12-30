@@ -41,6 +41,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Verify Apps Script hash bundle
+        run: |
+          npm run build:apps-script-hasher
+          git diff --exit-code -- backend/apps-script/EasySchoolPasswordHash.bundle.js
+
       - name: TypeScript check
         run: npm run typecheck
 

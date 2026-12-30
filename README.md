@@ -1,6 +1,6 @@
-# EasySchool 0.1.3-dev
+# EasySchool 0.1.4-dev
 
-EasySchool adalah rebuild PWA administrasi sekolah dengan React, TypeScript, Vite, IndexedDB/Dexie, Google Apps Script dan Google Spreadsheet. Versi ini menstabilkan autentikasi, sesi durable, dan local-first reconnection.
+EasySchool adalah rebuild PWA administrasi sekolah dengan React, TypeScript, Vite, IndexedDB/Dexie, Google Apps Script dan Google Spreadsheet. Versi ini menyiapkan optimasi performa autentikasi server-side tanpa mengubah format hash akun staging.
 
 ## Menjalankan
 
@@ -27,12 +27,21 @@ npm run build
 npm test
 ```
 
-## Cakupan 0.1.3-dev
+## Cakupan yang dipertahankan dari 0.1.3-dev
 
 - Sesi disimpan durable tanpa password plaintext dan dipertahankan saat timeout/network error; sesi hanya dihapus untuk expiry, revoke, atau penolakan autentikasi yang eksplisit.
 - Outbox diproses per sekolah dan identitas pengguna, tetap tersimpan sampai seluruh transaction ID menerima acknowledgement backend.
 - Bootstrap offline memakai cache IndexedDB dan overlay perubahan lokal yang belum tersinkron. Service Worker hanya menangani shell GET dan tidak menyimpan respons autentikasi/transaksi.
 - Pengukuran PBKDF2 dilakukan di Apps Script dengan `benchmarkPasswordHash`; hasil pengukuran lingkungan staging harus dicatat operator sebelum menetapkan kebijakan timeout.
+
+## Kandidat 0.1.4-dev
+
+- `@noble/hashes@1.8.0` (MIT) dibundle menjadi `backend/apps-script/EasySchoolPasswordHash.bundle.js` untuk Apps Script V8.
+- Implementasi lama tetap tersedia sebagai rollback dan masih menjadi default sampai benchmark Apps Script serta login staging berhasil.
+- Validasi hash menggunakan Node `crypto.pbkdf2Sync` untuk password ASCII, Unicode, panjang, salt berbeda, dan beberapa iterasi.
+- Jalankan `npm run build:apps-script-hasher` untuk menghasilkan ulang bundle secara reproducible.
+
+Deployment Apps Script lama harus dipertahankan sampai prosedur pada `backend/apps-script/README.md` selesai. Kandidat ini tidak mengubah kontrak API frontend.
 
 Referensi database utama: `docs/DATA_SCHEMA.md`. Kontrak sync: `docs/SYNC_CONTRACT.md`.
 Panduan provisioning dan deploy Apps Script: `backend/apps-script/README.md`.

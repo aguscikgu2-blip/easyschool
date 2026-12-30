@@ -43,7 +43,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setLoading(false)
         return
       }
+      // An unexpired local session is the offline access grant. Render the
+      // cached workspace immediately; server validation continues in the
+      // background and can still revoke the session below.
       setSession(current)
+      setLoading(false)
       try {
         const response = await api.validateSession(current)
         if (!response.ok || !response.data) {
