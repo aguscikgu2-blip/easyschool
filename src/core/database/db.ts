@@ -19,6 +19,16 @@ export class EasySchoolDatabase extends Dexie {
       outbox: 'transactionId, [schoolId+status], schoolId, userId, createdAt, nextAttemptAt',
       syncMeta: 'key, [schoolId+userId]',
     })
+    // Version 2 is intentionally schema-compatible. It records the cached
+    // dashboard summary in SyncMeta without touching existing IndexedDB data.
+    this.version(2).stores({
+      schools: 'id',
+      users: 'id, schoolId',
+      teachers: '[schoolId+id], schoolId, status, name, updatedAt',
+      revisions: 'key, schoolId, dataset',
+      outbox: 'transactionId, [schoolId+status], schoolId, userId, createdAt, nextAttemptAt',
+      syncMeta: 'key, [schoolId+userId]',
+    })
   }
 }
 

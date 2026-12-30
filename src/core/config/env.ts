@@ -5,7 +5,7 @@ export const appConfig = {
   apiMode,
   appsScriptUrl: (import.meta.env.VITE_APPS_SCRIPT_URL ?? '').trim(),
   basePath: import.meta.env.BASE_URL,
-  version: '0.1.2-dev',
+  version: '0.1.3-dev',
   schemaVersion: 1,
 }
 

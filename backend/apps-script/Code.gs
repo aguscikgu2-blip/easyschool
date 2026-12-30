@@ -181,6 +181,20 @@ function hash_(salt, password) {
   return passwordHash_(salt, password, property_('PASSWORD_ITERATIONS', '12000'));
 }
 
+/**
+ * Manual performance check. The password is supplied only at execution time,
+ * is never logged or persisted, and is intentionally not a production login.
+ */
+function benchmarkPasswordHash(iterations, samples, password) {
+  var rounds = Number(iterations || property_('PASSWORD_ITERATIONS', '12000'));
+  var count = Math.max(1, Number(samples || 3));
+  if (!password) throw new Error('Password benchmark harus diberikan saat eksekusi.');
+  var started = new Date().getTime();
+  for (var i = 0; i < count; i++) passwordHash_('benchmark-salt-' + i, String(password), rounds);
+  var elapsedMs = new Date().getTime() - started;
+  return {iterations: rounds, samples: count, totalMs: elapsedMs, averageMs: elapsedMs / count};
+}
+
 function authUsers_() {
   var users = JSON.parse(property_('AUTH_USERS', '[]'));
   if (!Array.isArray(users)) throw new Error('AUTH_USERS tidak valid.');

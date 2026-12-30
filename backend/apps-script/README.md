@@ -16,6 +16,8 @@ AUTH_USERS = [{"id":"user-admin-a","schoolId":"school-a","email":"admin@sekolah.
 
 `AUTH_USERS` harus dibuat dari data sintetis/administratif yang dikelola operator. Backend memakai derivasi HMAC berulang dengan salt (`PASSWORD_ITERATIONS`, default 12000), bukan password plaintext. Jangan commit password, salt produksi, token, atau Spreadsheet ID asli.
 
+Untuk mengukur biaya hashing pada runtime Apps Script sebelum mengubah timeout, jalankan `benchmarkPasswordHash(12000, 3, '<password-sintetis-saat-eksekusi>')` dari editor. Fungsi hanya mengembalikan total/rata-rata milidetik, tidak menyimpan atau mencetak password. Iterasi tidak boleh diturunkan untuk mengejar waktu login; frontend memberi login timeout 30 detik agar biaya PBKDF2 dan cold start tidak dipotong terlalu cepat.
+
 4. Deploy → New deployment → Web app. Jalankan sebagai pemilik script dan atur akses sesuai kebijakan sekolah. Pengujian autentikasi nyata harus memakai HTTPS, bukan HTTP IP LAN. Salin URL Web App ke `.env` lokal:
 
 ```text

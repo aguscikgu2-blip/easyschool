@@ -1,9 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api } from '../core/api'
 import { db } from '../core/database/db'
-import { clearSession, loadSession, saveSession } from '../core/security/session'
+import { overlayPendingTeachers } from '../core/outbox/repository'
+import { clearSession, loadSession, notifySessionExpired, saveSession } from '../core/security/session'
 import { syncManager, type SyncSnapshot } from '../core/sync/syncManager'
-import type { BootstrapData, LoginInput, Session, User } from '../types/domain'
+import type { BootstrapData, LoginInput, Session } from '../types/domain'
 import { isMockMode } from '../core/config/env'
 import { errorMessage, withTimeout } from '../core/runtime/async'
 
@@ -19,73 +20,120 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null)
 
+function terminalSessionError(code?: string): boolean {
+  return code === 'SESSION_EXPIRED' || code === 'AUTH_INVALID' || code === 'FORBIDDEN'
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(() => loadSession())
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [initializationError, setInitializationError] = useState<string | null>(null)
+  const initializationInFlight = useRef<Promise<void> | null>(null)
+  const loginInFlight = useRef<Promise<boolean> | null>(null)
 
-  const initialize = useCallback(async () => {
-    setLoading(true)
-    setInitializationError(null)
-    const current = loadSession()
-    if (!current) {
-      setSession(null)
-      setLoading(false)
-      return
-    }
-    try {
-      const response = await withTimeout(api.validateSession(current), 10_000, 'Pemeriksaan sesi melewati batas waktu. Periksa koneksi lalu coba lagi.')
-      if (!response.ok || !response.data) {
-        clearSession()
+  const initialize = useCallback((): Promise<void> => {
+    if (initializationInFlight.current) return initializationInFlight.current
+    const run = (async () => {
+      setLoading(true)
+      setInitializationError(null)
+      const current = loadSession()
+      if (!current) {
         setSession(null)
-        setInitializationError(response.error?.message ?? 'Sesi tidak dapat diverifikasi. Silakan masuk kembali.')
-      } else {
-        setSession(current)
+        setLoading(false)
+        return
       }
-    } catch (initializationFailure) {
-      clearSession()
-      setSession(null)
-      setInitializationError(errorMessage(initializationFailure, 'EasySchool gagal menyiapkan sesi. Periksa koneksi lalu coba lagi.'))
-    } finally {
-      setLoading(false)
-    }
+      setSession(current)
+      try {
+        const response = await api.validateSession(current)
+        if (!response.ok || !response.data) {
+          if (terminalSessionError(response.error?.code)) {
+            clearSession()
+            setSession(null)
+            setInitializationError(response.error?.message ?? 'Sesi tidak dapat diverifikasi. Silakan masuk kembali.')
+          } else {
+            // A timeout or network failure is not proof that the session is invalid.
+            setSession(current)
+            setInitializationError(response.error?.message ?? 'Sesi belum dapat diperiksa. Data lokal tetap tersedia.')
+          }
+        } else {
+          const refreshed = { ...current, user: response.data }
+          saveSession(refreshed)
+          setSession(refreshed)
+        }
+      } catch (initializationFailure) {
+        setSession(current)
+        setInitializationError(errorMessage(initializationFailure, 'EasySchool belum dapat memeriksa sesi. Data lokal tetap tersedia.'))
+      } finally {
+        setLoading(false)
+      }
+    })()
+    initializationInFlight.current = run
+    run.then(() => {
+      if (initializationInFlight.current === run) initializationInFlight.current = null
+    }, () => {
+      if (initializationInFlight.current === run) initializationInFlight.current = null
+    })
+    return run
   }, [])
 
   useEffect(() => { void initialize() }, [initialize])
 
-  const login = useCallback(async (input: LoginInput) => {
-    setError(null)
-    setInitializationError(null)
-    setLoading(true)
-    try {
-      const response = await withTimeout(api.login(input), 10_000, 'Login melewati batas waktu. Periksa koneksi lalu coba lagi.')
-      if (!response.ok || !response.data) {
-        setError(response.error?.message ?? 'Login tidak berhasil.')
-        return false
-      }
-      saveSession(response.data)
-      setSession(response.data)
-      return true
-    } catch (loginFailure) {
-      setError(errorMessage(loginFailure, 'Login tidak berhasil. Periksa koneksi dan kemampuan browser.'))
-      return false
-    } finally {
+  useEffect(() => {
+    const online = () => { if (loadSession()) void initialize() }
+    const expired = (event: Event) => {
+      const message = (event as CustomEvent<{ message?: string }>).detail?.message ?? 'Sesi berakhir. Silakan masuk kembali.'
+      clearSession()
+      setSession(null)
       setLoading(false)
+      setInitializationError(message)
     }
+    window.addEventListener('online', online)
+    window.addEventListener('easyschool:session-expired', expired)
+    return () => {
+      window.removeEventListener('online', online)
+      window.removeEventListener('easyschool:session-expired', expired)
+    }
+  }, [initialize])
+
+  const login = useCallback((input: LoginInput): Promise<boolean> => {
+    if (loginInFlight.current) return loginInFlight.current
+    const run = (async () => {
+      setError(null)
+      setInitializationError(null)
+      setLoading(true)
+      try {
+        const response = await api.login(input)
+        if (!response.ok || !response.data) {
+          setError(response.error?.message ?? 'Login tidak berhasil.')
+          return false
+        }
+        saveSession(response.data)
+        setSession(response.data)
+        return true
+      } catch (loginFailure) {
+        setError(errorMessage(loginFailure, 'Login tidak berhasil. Periksa koneksi dan kemampuan browser.'))
+        return false
+      } finally {
+        setLoading(false)
+      }
+    })()
+    loginInFlight.current = run
+    run.then(() => {
+      if (loginInFlight.current === run) loginInFlight.current = null
+    }, () => {
+      if (loginInFlight.current === run) loginInFlight.current = null
+    })
+    return run
   }, [])
 
   const logout = useCallback(async () => {
     const current = session
     if (current) {
-      try { await withTimeout(api.logout(current), 5_000, 'Logout melewati batas waktu.') } catch { /* local logout tetap harus berjalan */ }
-      try {
-        await db.users.where('schoolId').equals(current.schoolId).delete()
-        await db.teachers.where('schoolId').equals(current.schoolId).delete()
-        await db.revisions.where('schoolId').equals(current.schoolId).delete()
-        await db.syncMeta.where('schoolId').equals(current.schoolId).delete()
-      } catch { /* IndexedDB yang gagal tidak boleh mempertahankan sesi aktif */ }
+      try { await api.logout(current) } catch { /* local logout tetap harus berjalan */ }
     }
+    // Local cache and outbox are deliberately retained. Re-authentication must
+    // be able to resume an acknowledged identity's pending work without loss.
     clearSession()
     setSession(null)
   }, [session])
@@ -110,6 +158,26 @@ interface DataContextValue {
 
 const DataContext = createContext<DataContextValue | null>(null)
 
+async function readCachedBootstrap(session: Session): Promise<BootstrapData | null> {
+  const [school, teachers, revision, meta] = await Promise.all([
+    db.schools.get(session.schoolId),
+    db.teachers.where('schoolId').equals(session.schoolId).toArray(),
+    db.revisions.get(`${session.schoolId}:MASTER_GURU`),
+    db.syncMeta.get(`${session.schoolId}:current`),
+  ])
+  if (!school && !teachers.length) return null
+  return {
+    school: school ?? { id: session.schoolId, name: session.schoolId, code: session.schoolId.toUpperCase(), city: '', activePeriod: '' },
+    summary: meta?.summary ?? { teachers: teachers.length, students: 0, classes: 0, pendingTransactions: 0 },
+    revisions: revision ? [revision] : [],
+    teachers,
+  }
+}
+
+function isNetworkFailure(code?: string): boolean {
+  return code === 'NETWORK' || code === 'TIMEOUT' || code === 'OPAQUE_RESPONSE' || code === 'INVALID_RESPONSE'
+}
+
 export function SchoolDataProvider({ children }: { children: ReactNode }) {
   const { session } = useAuth()
   const [data, setData] = useState<BootstrapData | null>(null)
@@ -121,39 +189,58 @@ export function SchoolDataProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(async () => {
     if (!session) return
     const currentRequest = ++requestId.current
+    setLoading(true)
     setError(null)
-    let localStorageError: string | null = null
+    let cached: BootstrapData | null = null
     try {
-      const localTeachers = await withTimeout(db.teachers.where('schoolId').equals(session.schoolId).toArray(), 5_000, 'Penyimpanan lokal tidak merespons.')
-      if (localTeachers.length) setData((current) => current ? { ...current, teachers: localTeachers } : current)
+      cached = await withTimeout(readCachedBootstrap(session), 5_000, 'Penyimpanan lokal tidak merespons.')
+      if (cached) setData(cached)
     } catch (storageFailure) {
-      localStorageError = errorMessage(storageFailure, 'Cache lokal belum dapat dibaca.')
+      setError(errorMessage(storageFailure, 'Cache lokal belum dapat dibaca.'))
     }
+
+    if (navigator.onLine === false) {
+      if (currentRequest === requestId.current) {
+        setOffline(true)
+        setError(cached ? 'Offline. Data lokal tetap tersedia.' : 'Offline. Hubungkan internet untuk memuat data sekolah.')
+        setLoading(false)
+      }
+      return
+    }
+
     try {
-      const response = await withTimeout(api.bootstrap(session), 12_000, 'Bootstrap sekolah melewati batas waktu. Data lokal tetap dipertahankan.')
+      const response = await api.bootstrap(session)
       if (currentRequest !== requestId.current) return
       if (response.ok && response.data) {
         const bootstrap = response.data
+        const allPending = await db.outbox.where('schoolId').equals(session.schoolId).toArray()
+        const localTeachers = await db.teachers.where('schoolId').equals(session.schoolId).toArray()
+        const teachers = allPending.some((item) => item.status !== 'SYNCED') ? overlayPendingTeachers(bootstrap.teachers, localTeachers, allPending) : bootstrap.teachers
         try {
-          await withTimeout(db.transaction('rw', [db.schools, db.users, db.teachers, db.revisions], async () => {
+          await withTimeout(db.transaction('rw', [db.schools, db.users, db.teachers, db.revisions, db.syncMeta], async () => {
             await db.schools.put(bootstrap.school)
             await db.users.put(session.user)
-            await db.teachers.bulkPut(bootstrap.teachers)
+            const existing = await db.teachers.where('schoolId').equals(session.schoolId).toArray()
+            const teacherKeys = new Set(teachers.map((teacher) => [teacher.schoolId, teacher.id].join(':')))
+            await Promise.all(existing.filter((teacher) => !teacherKeys.has([teacher.schoolId, teacher.id].join(':'))).map((teacher) => db.teachers.delete([teacher.schoolId, teacher.id])))
+            await db.teachers.bulkPut(teachers)
             await db.revisions.bulkPut(bootstrap.revisions)
+            await db.syncMeta.put({ key: `${session.schoolId}:current`, schoolId: session.schoolId, userId: session.user.id, lastServerCheckAt: new Date().toISOString(), summary: bootstrap.summary })
           }), 5_000, 'Data berhasil diambil, tetapi cache lokal melewati batas waktu.')
         } catch (storageFailure) {
           setError(errorMessage(storageFailure, 'Data berhasil diambil, tetapi cache lokal belum tersimpan.'))
         }
-        setData(bootstrap)
+        setData({ ...bootstrap, teachers })
         setOffline(false)
       } else {
-        setOffline(true)
-        setError(response.error?.message ?? localStorageError ?? 'Data sekolah belum dapat diperbarui. Data lokal tetap dipertahankan.')
+        if (response.error?.code === 'SESSION_EXPIRED') notifySessionExpired(response.error.message)
+        setOffline(isNetworkFailure(response.error?.code))
+        setError(response.error?.message ?? 'Data sekolah belum dapat diperbarui. Data lokal tetap dipertahankan.')
       }
     } catch (bootstrapFailure) {
       if (currentRequest !== requestId.current) return
       setOffline(true)
-      setError(errorMessage(bootstrapFailure, localStorageError ?? 'Data sekolah belum dapat diperbarui. Data lokal tetap dipertahankan.'))
+      setError(errorMessage(bootstrapFailure, 'Data sekolah belum dapat diperbarui. Data lokal tetap dipertahankan.'))
     } finally {
       if (currentRequest === requestId.current) setLoading(false)
     }
@@ -170,7 +257,10 @@ export function SchoolDataProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!session) return
-    const listener = () => void refresh()
+    const listener = (event: Event) => {
+      const detail = (event as CustomEvent<{ schoolId?: string; refreshData?: boolean }>).detail
+      if (detail?.schoolId === session.schoolId && detail.refreshData) void refresh()
+    }
     window.addEventListener('easyschool:sync', listener)
     return () => window.removeEventListener('easyschool:sync', listener)
   }, [session, refresh])
@@ -206,13 +296,18 @@ export function SyncProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!session) return
-    const listener = () => void syncManager.snapshot(session.schoolId).then(setSnapshot)
+    const listener = (event: Event) => {
+      const detail = (event as CustomEvent<{ schoolId?: string }>).detail
+      if (detail?.schoolId === session.schoolId) void syncManager.snapshot(session.schoolId, session.user.id).then(setSnapshot)
+    }
     window.addEventListener('easyschool:sync', listener)
     return () => window.removeEventListener('easyschool:sync', listener)
   }, [session])
 
   const syncNow = useCallback(async () => {
-    if (session) setSnapshot(await syncManager.sync(session))
+    if (!session) return
+    setSnapshot({ ...(await syncManager.snapshot(session.schoolId, session.user.id)), state: 'syncing' })
+    setSnapshot(await syncManager.sync(session))
   }, [session])
 
   return <SyncContext.Provider value={{ ...snapshot, syncNow }}>{children}</SyncContext.Provider>

@@ -1,16 +1,32 @@
 import type { ApiClient, ApiResponse, BootstrapData, HealthStatus, LoginInput, OutboxItem, Session, SyncResult, Teacher, User } from '../../types/domain'
 
-const API_TIMEOUT_MS = 15_000
+export type ApiAction = 'health' | 'login' | 'validateSession' | 'bootstrap' | 'getTeachers' | 'submitOutbox' | 'logout'
+
+export const API_TIMEOUTS_MS: Record<ApiAction, number> = {
+  health: 10_000,
+  login: 30_000,
+  validateSession: 15_000,
+  bootstrap: 20_000,
+  getTeachers: 20_000,
+  submitOutbox: 30_000,
+  logout: 10_000,
+}
+
+export interface AppsScriptApiOptions {
+  timeouts?: Partial<Record<ApiAction, number>>
+}
 
 function failure<T>(code: string, message: string, retryable = false): ApiResponse<T> {
   return { ok: false, apiVersion: 2, error: { code, message, retryable } }
 }
 
-export function createAppsScriptApi(endpoint: string): ApiClient {
-  async function request<T>(method: 'GET' | 'POST', action: string, body: Record<string, unknown> = {}): Promise<ApiResponse<T>> {
+export function createAppsScriptApi(endpoint: string, options: AppsScriptApiOptions = {}): ApiClient {
+  const timeouts = { ...API_TIMEOUTS_MS, ...options.timeouts }
+
+  async function request<T>(method: 'GET' | 'POST', action: ApiAction, body: Record<string, unknown> = {}): Promise<ApiResponse<T>> {
     if (!endpoint) return failure('CONFIG_MISSING', 'URL Apps Script belum dikonfigurasi untuk Real API Mode.')
     const controller = new AbortController()
-    const timeout = globalThis.setTimeout(() => controller.abort(), API_TIMEOUT_MS)
+    const timeout = globalThis.setTimeout(() => controller.abort(), timeouts[action])
     try {
       const response = await fetch(endpoint, {
         method,
@@ -31,8 +47,17 @@ export function createAppsScriptApi(endpoint: string): ApiClient {
       if (!response.ok) return { ok: false, apiVersion: json.apiVersion ?? 2, error: json.error ?? { code: `HTTP_${response.status}`, message: 'Apps Script menolak permintaan.', retryable: response.status >= 500 } }
       return json
     } catch (error) {
-      const timedOut = error instanceof DOMException && error.name === 'AbortError'
-      return failure(timedOut ? 'TIMEOUT' : 'NETWORK', timedOut ? 'Permintaan Apps Script melewati batas waktu.' : 'Apps Script tidak dapat dihubungi.', true)
+      const timedOut = Boolean(error && typeof error === 'object' && 'name' in error && error.name === 'AbortError')
+      const labels: Record<ApiAction, string> = {
+        health: 'Pemeriksaan API',
+        login: 'Login',
+        validateSession: 'Pemeriksaan sesi',
+        bootstrap: 'Pemuatan data sekolah',
+        getTeachers: 'Pemuatan guru',
+        submitOutbox: 'Sinkronisasi transaksi',
+        logout: 'Logout',
+      }
+      return failure(timedOut ? 'TIMEOUT' : 'NETWORK', timedOut ? `${labels[action]} Apps Script melewati batas waktu.` : `${labels[action]} gagal karena koneksi ke Apps Script tidak tersedia.`, true)
     } finally {
       globalThis.clearTimeout(timeout)
     }

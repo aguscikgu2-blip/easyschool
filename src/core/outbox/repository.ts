@@ -24,15 +24,26 @@ export async function listLocalTeachers(schoolId: string): Promise<Teacher[]> {
   return scopedTeachers(schoolId).toArray()
 }
 
-export async function countPending(schoolId: string): Promise<number> {
+export async function countPending(schoolId: string, userId?: string): Promise<number> {
   const items = await db.outbox.where('schoolId').equals(schoolId).toArray()
-  return items.filter((item) => ['PENDING', 'RETRY', 'SYNCING', 'CONFLICT', 'FAILED'].includes(item.status)).length
+  return items.filter((item) => (!userId || item.userId === userId) && item.status !== 'SYNCED').length
 }
 
-export async function getPendingOutbox(schoolId: string): Promise<OutboxItem[]> {
+export async function getPendingOutbox(schoolId: string, userId?: string): Promise<OutboxItem[]> {
   const items = await db.outbox.where('schoolId').equals(schoolId).toArray()
   const now = Date.now()
-  return items.filter((item) => (item.status === 'PENDING' || item.status === 'RETRY') && (!item.nextAttemptAt || new Date(item.nextAttemptAt).getTime() <= now)).sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  return items.filter((item) => (!userId || item.userId === userId) && (item.status === 'PENDING' || item.status === 'RETRY') && (!item.nextAttemptAt || new Date(item.nextAttemptAt).getTime() <= now)).sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+}
+
+export function overlayPendingTeachers(serverTeachers: Teacher[], localTeachers: Teacher[], pending: OutboxItem[]): Teacher[] {
+  const teachers = new Map(serverTeachers.map((teacher) => [[teacher.schoolId, teacher.id].join(':'), { ...teacher, subjects: [...teacher.subjects] }]))
+  const local = new Map(localTeachers.map((teacher) => [[teacher.schoolId, teacher.id].join(':'), teacher]))
+  pending.filter((item) => item.status !== 'SYNCED').sort((a, b) => a.createdAt.localeCompare(b.createdAt)).forEach((item) => {
+    const key = [item.schoolId, item.entityId].join(':')
+    if (item.operation === 'DELETE') teachers.delete(key)
+    else if (item.payload) teachers.set(key, { ...(local.get(key) ?? item.payload), ...item.payload, subjects: [...item.payload.subjects] })
+  })
+  return [...teachers.values()].filter((teacher) => teacher.schoolId === serverTeachers[0]?.schoolId || teacher.schoolId === localTeachers[0]?.schoolId || !serverTeachers.length && !localTeachers.length)
 }
 
 function toTeacher(session: Session, draft: TeacherDraft, previous?: Teacher): Teacher {
@@ -52,7 +63,8 @@ function toTeacher(session: Session, draft: TeacherDraft, previous?: Teacher): T
 export async function saveTeacherLocal(session: Session, draft: TeacherDraft, previous?: Teacher): Promise<OutboxItem> {
   const validationError = validateTeacherDraft(draft)
   if (validationError) throw new Error(validationError)
-  if (!previous && (await db.teachers.get([session.schoolId, draft.id]))) throw new Error('ID guru sudah digunakan pada sekolah ini.')
+  const teacherId = draft.id.trim()
+  if (!previous && (await db.teachers.get([session.schoolId, teacherId]))) throw new Error('ID guru sudah digunakan pada sekolah ini.')
   if (previous && previous.id !== draft.id) throw new Error('ID guru tidak dapat diubah setelah dibuat.')
   const operation: Operation = previous ? 'UPDATE' : 'CREATE'
   const teacher = toTeacher(session, draft, previous)

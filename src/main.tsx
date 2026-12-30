@@ -7,7 +7,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(<AuthProvider><Scho
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
-    void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {
+    void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).then((registration) => registration.update()).catch(() => {
       // PWA bersifat peningkatan progresif; gagal register tidak boleh menghalangi aplikasi.
     })
   })

@@ -79,6 +79,7 @@ export interface SyncMeta {
   userId: string
   lastSyncAt?: string
   lastServerCheckAt?: string
+  summary?: DashboardSummary
 }
 
 export interface ApiError {

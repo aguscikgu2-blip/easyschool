@@ -117,6 +117,7 @@ select { appearance: auto; }
 .sync-badge:hover { background: #d1fae5; }
 .sync-offline { color: #b45309; background: #fffbeb; }
 .sync-error { color: #b91c1c; background: #fef2f2; }
+.sync-waiting { color: #a16207; background: #fffbeb; }
 .status-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; display: inline-block; }
 .profile-chip { display: flex; align-items: center; gap: 8px; background: transparent; border: 0; color: var(--slate-700); font-size: 11px; font-weight: 700; padding: 3px 0 3px 6px; }
 .profile-avatar { width: 30px; height: 30px; border-radius: 50%; background: var(--emerald-900); color: #a7f3d0; font-size: 12px; }
