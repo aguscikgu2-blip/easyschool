@@ -80,6 +80,20 @@ describe('authentication and reconnection stability', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
+  it('returns a clear bootstrap timeout without turning it into a second request', async () => {
+    vi.useFakeTimers()
+    const fetchMock = vi.fn((_url: string, init: RequestInit) => new Promise<Response>((_, reject) => {
+      init.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })))
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    const api = createAppsScriptApi('https://script.google.com/macros/s/test/exec', { timeouts: { bootstrap: 25 } })
+    const promise = api.bootstrap(sessionA)
+    await vi.advanceTimersByTimeAsync(25)
+    const result = await promise
+    expect(result.error?.code).toBe('TIMEOUT')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
   it('allows a slow authentication response when it completes within the dedicated timeout', async () => {
     vi.useFakeTimers()
     vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((resolve) => {
@@ -163,6 +177,28 @@ describe('authentication and reconnection stability', () => {
     const teacher = (await db.teachers.get(['school-a', 'GR-A6'])) as Teacher
     const online = await new SyncManager(client(async () => response({ acknowledgements: [{ transactionId: item.transactionId, serverRevision: 2, alreadyApplied: false, teacher }], teachers: [teacher], serverRevision: 2 }))).sync(sessionA)
     expect(online.state).toBe('idle')
+    expect(await db.outbox.get(item.transactionId)).toBeUndefined()
+  })
+
+  it('starts auto-sync on session startup without a parallel sync request', async () => {
+    const item = await saveTeacherLocal(sessionA, { id: 'GR-A7', name: 'Guru A', employeeNumber: '7', subjects: ['IPA'], status: 'AKTIF' })
+    const teacher = (await db.teachers.get(['school-a', 'GR-A7'])) as Teacher
+    const submit = vi.fn(async () => response({ acknowledgements: [{ transactionId: item.transactionId, serverRevision: 2, alreadyApplied: false, teacher }], teachers: [teacher], serverRevision: 2 }))
+    const listeners = new Map<string, EventListener>()
+    vi.stubGlobal('window', {
+      addEventListener: (name: string, listener: EventListener) => listeners.set(name, listener),
+      removeEventListener: (name: string) => listeners.delete(name),
+      dispatchEvent: () => true,
+      setInterval: () => 1,
+      clearInterval: () => undefined,
+    })
+    vi.stubGlobal('document', { visibilityState: 'hidden', addEventListener: () => undefined, removeEventListener: () => undefined })
+    const snapshots: string[] = []
+    const manager = new SyncManager(client(submit))
+    const stop = manager.start(sessionA, (snapshot) => snapshots.push(snapshot.state))
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(1))
+    stop()
+    expect(snapshots).toContain('syncing')
     expect(await db.outbox.get(item.transactionId)).toBeUndefined()
   })
 })

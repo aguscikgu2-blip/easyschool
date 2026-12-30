@@ -1,8 +1,10 @@
 import { ArrowUpRight, BookOpenText, CalendarDays, CheckCircle2, ClipboardCheck, Database, GraduationCap, UsersRound } from 'lucide-react'
+import { useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth, useSchoolData, useSync } from '../../app/contexts'
 import { EmptyState } from '../../components/EmptyState'
 import { formatSchoolDate, formatSchoolTime } from '../../core/config/schoolTime'
+import { reportRenderMetric } from '../../core/runtime/metrics'
 
 const number = new Intl.NumberFormat('id-ID')
 
@@ -12,6 +14,14 @@ export function DashboardPage() {
   const { pending, lastSyncAt } = useSync()
   const summary = data?.summary
   const isAdmin = session?.user.roles.includes('ADMIN')
+  const reported = useRef(false)
+
+  useEffect(() => {
+    if (!loading && !reported.current) {
+      reported.current = true
+      reportRenderMetric('dashboard')
+    }
+  }, [loading])
 
   if (loading) return <div className="page-loading"><span className="loader" />Memuat ruang kerja sekolah…</div>
 

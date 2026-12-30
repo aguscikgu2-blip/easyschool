@@ -1,4 +1,5 @@
 import type { ApiClient, ApiResponse, BootstrapData, HealthStatus, LoginInput, OutboxItem, Session, SyncResult, Teacher, User } from '../../types/domain'
+import { reportApiMetric } from '../runtime/metrics'
 
 export type ApiAction = 'health' | 'login' | 'validateSession' | 'bootstrap' | 'getTeachers' | 'submitOutbox' | 'logout'
 
@@ -25,6 +26,7 @@ export function createAppsScriptApi(endpoint: string, options: AppsScriptApiOpti
 
   async function request<T>(method: 'GET' | 'POST', action: ApiAction, body: Record<string, unknown> = {}): Promise<ApiResponse<T>> {
     if (!endpoint) return failure('CONFIG_MISSING', 'URL Apps Script belum dikonfigurasi untuk Real API Mode.')
+    const startedAt = Date.now()
     const controller = new AbortController()
     const timeout = globalThis.setTimeout(() => controller.abort(), timeouts[action])
     try {
@@ -60,6 +62,7 @@ export function createAppsScriptApi(endpoint: string, options: AppsScriptApiOpti
       return failure(timedOut ? 'TIMEOUT' : 'NETWORK', timedOut ? `${labels[action]} Apps Script melewati batas waktu.` : `${labels[action]} gagal karena koneksi ke Apps Script tidak tersedia.`, true)
     } finally {
       globalThis.clearTimeout(timeout)
+      reportApiMetric(action, Date.now() - startedAt)
     }
   }
 

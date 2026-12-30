@@ -43,5 +43,7 @@ npm test
 
 Deployment Apps Script lama harus dipertahankan sampai prosedur pada `backend/apps-script/README.md` selesai. Kandidat ini tidak mengubah kontrak API frontend.
 
+Analisis startup, request deduplication, metrik render, dan status pengukuran ada di `docs/STARTUP_PERFORMANCE.md`.
+
 Referensi database utama: `docs/DATA_SCHEMA.md`. Kontrak sync: `docs/SYNC_CONTRACT.md`.
 Panduan provisioning dan deploy Apps Script: `backend/apps-script/README.md`.

@@ -1,10 +1,11 @@
 import { BookOpenText, ClipboardCheck, Database, LayoutDashboard, LogOut, Menu, Settings, UsersRound, X } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
 import { useAuth, useEnvironmentLabel, useSync } from '../app/contexts'
 import { Brand } from '../components/Brand'
 import { ConnectionBadge, SyncBadge } from '../components/StatusBadges'
 import type { Role } from '../types/domain'
+import { reportRenderMetric } from '../core/runtime/metrics'
 
 const navItems = [
   { to: '/', label: 'Ringkasan', icon: LayoutDashboard, roles: [] as string[] },
@@ -21,6 +22,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const navigate = useNavigate()
   const roleSet = new Set<Role>(session?.user.roles ?? [])
   const visibleItems = navItems.filter((item) => !item.roles.length || item.roles.some((role) => roleSet.has(role as Role)))
+  useEffect(() => { reportRenderMetric('app-shell') }, [])
 
   const handleLogout = async () => {
     if (pending && !window.confirm(`Masih ada ${pending} transaksi belum tersinkron. Keluar akan mempertahankan antrean lokal; lanjutkan?`)) return
